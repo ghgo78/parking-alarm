@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>주차 경보기 대시보드</title>
+<style>
+  body { font-family: "Malgun Gothic", sans-serif; background: #f4f5f7; margin: 0; padding: 20px; color: #1d2330; }
+  .card { background: #fff; border: 1px solid #e3e6eb; border-radius: 10px; padding: 16px; max-width: 520px; margin: 0 auto 14px; }
+  h1 { font-size: 20px; max-width: 520px; margin: 0 auto 14px; }
+  button { font-size: 14px; padding: 8px 14px; border-radius: 6px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+  #btnConnect { background: #2563eb; color: #fff; border-color: #2563eb; }
+  .big { font-size: 48px; font-weight: bold; }
+  .bar { height: 18px; background: #e3e6eb; border-radius: 9px; overflow: hidden; margin-top: 10px; }
+  #bar { height: 100%; width: 0; background: #16a34a; }
+  #log { height: 160px; overflow-y: auto; background: #111827; color: #d1d5db; font-family: Consolas, monospace;
+         font-size: 12px; padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+  input { font-size: 14px; padding: 7px; width: 200px; }
+</style>
+</head>
+<body>
+<h1>🚗 주차 경보기 대시보드</h1>
+
+<div class="card">
+  <button id="btnConnect">아두이노 연결</button>
+  <span id="state">연결 안 됨</span>
+</div>
+
+<div class="card">
+  <div>현재 거리</div>
+  <div><span class="big" id="dist">-</span> cm</div>
+  <div class="bar"><div id="bar"></div></div>
+  <p>경고 거리(가변저항): <b id="warn">-</b> cm &nbsp;|&nbsp; 상태: <b id="status">-</b></p>
+  <button id="btnMuteOn">음소거</button>
+  <button id="btnMuteOff">소리 켜기</button>
+  <span id="mute"></span>
+</div>
+
+<div class="card">
+  <input id="cmd" placeholder="직접 명령 (예: PING)">
+  <button id="btnSend">보내기</button>
+  <div id="log" style="margin-top:10px"></div>
+</div>
+
+<script>
+let port = null;
+let writer = null;
+
+// 1) 연결: 포트 고르고 9600bps로 열기
+document.getElementById("btnConnect").onclick = async () => {
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 9600 });
+    writer = port.writable.getWriter();
+    document.getElementById("state").textContent = "연결됨";
+    log("연결됨");
+    readLoop();
+  } catch (e) {
+    log("연결 실패: " + e.message);
+  }
+};
+
+// 2) 받기: 글자를 모아서 줄바꿈('\n')마다 한 줄씩 처리
+async function readLoop() {
+  const decoder = new TextDecoderStream();
+  port.readable.pipeTo(decoder.writable);
+  const reader = decoder.readable.getReader();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let i;
+    while ((i = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, i).trim();
+      buffer = buffer.slice(i + 1);
+      if (line) handleLine(line);
+    }
+  }
+}
+
+// 3) 받은 한 줄 해석
+function handleLine(line) {
+  const f = line.split(",");
+  if (f[0] === "D" && f.length === 4) {          // D,거리,경고거리,음소거
+    const dist = parseFloat(f[1]);
+    const warn = parseInt(f[2]);
+    document.getElementById("dist").textContent = dist >= 999 ? "-" : dist.toFixed(1);
+    document.getElementById("warn").textContent = warn;
+    document.getElementById("mute").textContent = f[3] === "1" ? "🔇 음소거 중" : "🔊 소리 켜짐";
+
+    let status = "안전", color = "#16a34a", pct = 0;
+    if (dist < 10)        { status = "정지!"; color = "#dc2626"; pct = 100; }
+    else if (dist < warn) { status = "주의";  color = "#f59e0b"; pct = (warn - dist) / (warn - 10) * 100; }
+    document.getElementById("status").textContent = status;
+    document.getElementById("bar").style.width = pct + "%";
+    document.getElementById("bar").style.background = color;
+  } else if (f[0] === "OK" || f[0] === "ERR") {
+    log("← " + line);
+  } else {
+    log("← 알 수 없는 데이터: " + line);
+  }
+}
+
+// 4) 보내기: 명령 + 줄바꿈
+async function send(cmd) {
+  if (!writer) { log("먼저 연결하세요"); return; }
+  await writer.write(new TextEncoder().encode(cmd + "\n"));
+  log("→ " + cmd);
+}
+
+document.getElementById("btnMuteOn").onclick = () => send("MUTE,ON");
+document.getElementById("btnMuteOff").onclick = () => send("MUTE,OFF");
+document.getElementById("btnSend").onclick = () => {
+  const box = document.getElementById("cmd");
+  if (box.value.trim()) send(box.value.trim());
+  box.value = "";
+};
+
+function log(text) {
+  const el = document.getElementById("log");
+  el.textContent += text + "\n";
+  el.scrollTop = el.scrollHeight;
+}
+</script>
+</body>
+</html>
